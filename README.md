@@ -66,6 +66,27 @@ npm --version
 
 The React development server forwards `/api` requests to Express. In production, Express can serve the built React files from `client/dist`.
 
+## Deploy it for free
+
+The root `render.yaml` describes a single Node web service that serves both the built React app and the Express API. It selects Render's free plan, Singapore region, health check, and automatic deploys from `main`. No database or secret is required for version 1.
+
+1. Sign in to Render and choose **New → Blueprint**.
+2. Connect GitHub if asked, then select `md-sazzadul/candle-mind` and branch `main`.
+3. Review the `candle-mind` web service. Keep the plan at **Free** and leave `MONGODB_URI` unset.
+4. Choose **Apply** or **Deploy**. Render reads `render.yaml`, builds with `npm ci --include=dev && npm run build`, and starts with `npm start`.
+5. When the deploy succeeds, open the `*.onrender.com` URL shown on the service page. Its `/api/health` path should return a small JSON status response.
+
+Render provides a free HTTPS URL, which is required for installing a PWA outside localhost. Free web services sleep after 15 minutes without inbound traffic and can take about a minute to wake, so this is suitable for a demo dashboard, not a dependable always-on trading process. Check [Render's current free-service limits](https://render.com/docs/free) before deployment.
+
+## Install it on a phone
+
+Candle Mind is a Progressive Web App (PWA): it opens from the live website and can be added to a phone's home screen without an app-store listing. The app shell and icons are cached for offline launch; market prices still need an internet connection.
+
+- **Android:** open the live URL in Chrome or another supported browser, tap **Install** in the page (or use the browser menu and choose **Install app** / **Add to Home screen**), then confirm.
+- **iPhone or iPad:** open the live URL in Safari, tap **Share → Add to Home Screen**, turn on **Open as Web App**, then tap **Add**. The page's **Install** button shows these steps because iOS uses this browser menu flow.
+
+The PWA manifest defines the name, standalone display mode, and 192 px / 512 px icons. A service worker caches the static interface and deliberately leaves `/api` market responses uncached. See [Chrome's PWA installation guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app).
+
 ## Optional MongoDB setup
 
 MongoDB is included because the planned system may later save indicator settings, watchlists, and signal history. The current market table itself does not need a database.

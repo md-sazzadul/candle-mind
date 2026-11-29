@@ -30,10 +30,11 @@ button, input { font: inherit; }
 a { color: inherit; text-decoration: none; }
 
 .app-shell { min-height: 100vh; }
+.app-shell { padding-bottom: env(safe-area-inset-bottom); }
 
 .topbar {
-  height: 72px;
-  padding: 0 max(28px, calc((100vw - 1200px) / 2));
+  height: calc(72px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(28px, calc((100vw - 1200px) / 2)) 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -49,6 +50,15 @@ a { color: inherit; text-decoration: none; }
 .topbar-right { display: flex; align-items: center; gap: 18px; color: #a5afb5; font-size: 12px; }
 .connection-pill { display: inline-flex; align-items: center; gap: 8px; color: #9da7ac; }
 .connection-pill.is-live { color: #b8c8bd; }
+.install-control { position: relative; }
+.install-button { display: inline-flex; height: 32px; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid #8e683d; border-radius: 6px; color: #f1d2a5; background: #211d18; font-size: 11px; font-weight: 600; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.install-button:hover { border-color: #d29b58; background: #2b241b; }
+.install-button:focus-visible, .install-help-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.install-button svg { width: 16px; height: 16px; }
+.install-help { position: absolute; z-index: 5; top: calc(100% + 11px); right: 0; width: 272px; padding: 15px 38px 14px 15px; border: 1px solid #3b3429; border-radius: 8px; color: #e8e6e1; background: #1a1d1d; box-shadow: 0 12px 30px #0008; }
+.install-help strong { display: block; color: #f0d4ad; font-size: 12px; }
+.install-help p { margin: 7px 0 0; color: #a5acae; font-size: 11px; line-height: 1.55; }
+.install-help-close { position: absolute; top: 7px; right: 8px; display: grid; width: 24px; height: 24px; place-items: center; border: 0; border-radius: 4px; color: #9ca6aa; background: transparent; font-size: 19px; cursor: pointer; }
 .connection-dot, .mini-live-dot, .source-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #cc9651; }
 .connection-pill.is-live .connection-dot, .mini-live-dot, .source-dot { background: var(--green); box-shadow: 0 0 9px #65c99040; }
 .topbar-divider { height: 17px; width: 1px; background: #283036; }
@@ -118,7 +128,7 @@ tbody tr:hover { background: #171e23; }
 .page-footer { display: flex; justify-content: space-between; gap: 20px; padding: 20px 2px 0; color: #606c73; font-size: 10px; }
 
 @media (max-width: 700px) {
-  .topbar { height: 64px; padding: 0 20px; }
+  .topbar { height: calc(64px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 20px 0; }
   .topbar-right { gap: 11px; }
   .exchange-label { font-size: 0; }
   .binance-mark { font-size: 10px; }
@@ -143,7 +153,10 @@ tbody tr:hover { background: #171e23; }
 
 @media (max-width: 440px) {
   .main-content { width: calc(100% - 28px); }
-  .topbar { padding: 0 14px; }
+  .topbar { padding: env(safe-area-inset-top) 14px 0; }
+  .topbar-right { gap: 12px; }
+  .connection-pill span:last-child, .topbar-divider, .exchange-label { display: none; }
+  .install-help { right: -4px; width: min(272px, calc(100vw - 28px)); }
   .summary-grid { grid-template-columns: 1fr 1fr; }
   .summary-card.update-card { grid-column: 1 / -1; min-height: 92px; }
   .summary-card.update-card .summary-value { margin-top: 8px; }

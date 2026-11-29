@@ -22,6 +22,14 @@ function SearchIcon() {
   );
 }
 
+function InstallIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 3.2v8.2m0 0 3.2-3.2M10 11.4 6.8 8.2M4.1 13.6v2.1c0 .7.5 1.2 1.2 1.2h9.4c.7 0 1.2-.5 1.2-1.2v-2.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function formatPrice(price) {
   const value = Number(price);
   if (!Number.isFinite(value)) return "—";
@@ -49,7 +57,13 @@ function App() {
   const [errorMessage, setErrorMessage] = useState("");
   const [query, setQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
   const snapshotRef = useRef(null);
+  const isAppleMobile = typeof navigator !== "undefined" &&
+    (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
   const refreshMarkets = useCallback(async (isInitialLoad = false) => {
     if (isInitialLoad) setStatus("loading");
@@ -86,6 +100,49 @@ function App() {
     };
   }, [refreshMarkets]);
 
+  useEffect(() => {
+    const displayMode = window.matchMedia("(display-mode: standalone)");
+    const updateInstalledState = () => {
+      setIsInstalled(displayMode.matches || navigator.standalone === true);
+    };
+    const captureInstallPrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const markInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+      setShowInstallHelp(false);
+    };
+
+    updateInstalledState();
+    window.addEventListener("beforeinstallprompt", captureInstallPrompt);
+    window.addEventListener("appinstalled", markInstalled);
+    displayMode.addEventListener?.("change", updateInstalledState);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", captureInstallPrompt);
+      window.removeEventListener("appinstalled", markInstalled);
+      displayMode.removeEventListener?.("change", updateInstalledState);
+    };
+  }, []);
+
+  const handleInstall = async () => {
+    if (!installPrompt) {
+      setShowInstallHelp((isOpen) => !isOpen);
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setIsInstalled(true);
+      setInstallPrompt(null);
+    } catch {
+      setShowInstallHelp(true);
+    }
+  };
+
   const visibleMarkets = useMemo(() => {
     const normalizedQuery = query.trim().toUpperCase();
     const markets = snapshot?.markets ?? [];
@@ -102,6 +159,39 @@ function App() {
         </a>
 
         <div className="topbar-right">
+          {!isInstalled && (
+            <div className="install-control">
+              <button
+                className="install-button"
+                type="button"
+                onClick={handleInstall}
+                aria-label="Install Candle Mind"
+                aria-expanded={showInstallHelp}
+                aria-controls="install-help"
+              >
+                <InstallIcon />
+                <span>Install</span>
+              </button>
+              {showInstallHelp && (
+                <div className="install-help" id="install-help" role="status">
+                  <button
+                    className="install-help-close"
+                    type="button"
+                    onClick={() => setShowInstallHelp(false)}
+                    aria-label="Close installation instructions"
+                  >
+                    ×
+                  </button>
+                  <strong>Install Candle Mind</strong>
+                  <p>
+                    {isAppleMobile
+                      ? "In Safari, tap Share → Add to Home Screen, turn on Open as Web App, then tap Add."
+                      : "Open your browser menu and choose Install app or Add to Home screen."}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
           <div className={`connection-pill ${status === "ready" ? "is-live" : ""}`}>
             <span className="connection-dot" />
             <span>{status === "ready" ? "Market data live" : status === "loading" ? "Connecting" : "Data delayed"}</span>
