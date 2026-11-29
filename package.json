@@ -1,0 +1,23 @@
+{
+  "name": "candle-mind",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A zero-cost-first Binance Spot market dashboard built with the MERN stack.",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm run dev --workspace @candle-mind/server",
+    "dev:client": "npm run dev --workspace @candle-mind/client",
+    "build": "npm run build --workspace @candle-mind/client",
+    "start": "npm run start --workspace @candle-mind/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
