@@ -1,4 +1,4 @@
-const CACHE_NAME = "candle-mind-shell-v1";
+const CACHE_NAME = "candle-mind-shell-v2";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -54,13 +54,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
       .then(async (response) => {
-          if (response.ok) {
-            const responseCopy = response.clone();
+        if (response.ok) {
+          const responseCopy = response.clone();
           const cache = await caches.open(CACHE_NAME);
           await cache.put("/", responseCopy);
-          }
-          return response;
-        })
+        }
+        return response;
+      })
         .catch(() => caches.match("/")),
     );
     return;

@@ -7,15 +7,26 @@ export const marketRouter = Router();
 const REFRESH_INTERVAL_MS = 30_000;
 const HOUR_MS = 60 * 60 * 1_000;
 const INDICATOR_CONCURRENCY = 4;
+const INDICATOR_REQUEST_SPACING_MS = 180;
 const INDICATOR_RETRY_DELAY_MS = 5 * 60 * 1_000;
 let currentSnapshot = null;
 let refreshRequest = null;
 let indicatorRefreshRequest = null;
+let marketRefreshTimer = null;
+let nextIndicatorRequestAt = 0;
 const hourlyIndicators = new Map();
 const indicatorFailures = new Map();
 
 export async function restoreMarketCache() {
-  currentSnapshot = await readSavedSnapshot();
+  const restoredSnapshot = await readSavedSnapshot();
+  const savedSnapshot = restoredSnapshot && {
+    ...restoredSnapshot,
+    markets: restoredSnapshot.markets.filter((market) => market.quoteAsset === "USDT"),
+    quoteAssets: ["USDT"],
+  };
+  const savedAt = savedSnapshot ? new Date(savedSnapshot.updatedAt).getTime() : 0;
+  const currentAt = currentSnapshot ? new Date(currentSnapshot.updatedAt).getTime() : 0;
+  if (savedSnapshot && savedAt > currentAt) currentSnapshot = savedSnapshot;
 }
 
 async function getCurrentSnapshot() {
@@ -31,7 +42,7 @@ async function getCurrentSnapshot() {
         try {
           await saveSnapshot(freshSnapshot);
         } catch (error) {
-          console.error("Could not save the latest market snapshot to MongoDB:", error.message);
+          console.error("Could not save the latest market snapshot:", error.message);
         }
         return { ...freshSnapshot, stale: false };
       })
@@ -47,11 +58,19 @@ async function getCurrentSnapshot() {
       return {
         ...currentSnapshot,
         stale: true,
-        message: "Binance could not be reached. Showing the last available prices.",
+        message: "Binance could not be reached. Showing the last available market data.",
       };
     }
     throw error;
   }
+}
+
+async function waitForIndicatorSlot() {
+  const now = Date.now();
+  const startsAt = Math.max(now, nextIndicatorRequestAt);
+  nextIndicatorRequestAt = startsAt + INDICATOR_REQUEST_SPACING_MS;
+  const delay = startsAt - now;
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
 }
 
 function refreshHourlyIndicators(markets) {
@@ -77,8 +96,12 @@ function refreshHourlyIndicators(markets) {
       nextIndex += 1;
 
       try {
+        await waitForIndicatorSlot();
         const indicator = await fetchHourlySma(symbol);
-        hourlyIndicators.set(symbol, { ...indicator, checkedAtHour });
+        hourlyIndicators.set(symbol, {
+          ...indicator,
+          checkedAtHour: Math.floor(Date.now() / HOUR_MS) * HOUR_MS,
+        });
         indicatorFailures.delete(symbol);
       } catch (error) {
         indicatorFailures.set(symbol, Date.now());
@@ -89,10 +112,7 @@ function refreshHourlyIndicators(markets) {
   };
 
   indicatorRefreshRequest = Promise.all(
-    Array.from(
-      { length: Math.min(INDICATOR_CONCURRENCY, symbolsToRefresh.length) },
-      () => worker(),
-    ),
+    Array.from({ length: Math.min(INDICATOR_CONCURRENCY, symbolsToRefresh.length) }, () => worker()),
   ).finally(() => {
     if (failureCount) {
       console.warn(
@@ -111,9 +131,7 @@ function getHourlyIndicatorState(markets) {
 
   for (const { symbol } of markets) {
     const cached = hourlyIndicators.get(symbol);
-    if (!cached || cached.checkedAtHour !== checkedAtHour) {
-      pendingCount += 1;
-    }
+    if (!cached || cached.checkedAtHour !== checkedAtHour) pendingCount += 1;
     if (cached) {
       indicators[symbol] = {
         candleOpenTime: cached.candleOpenTime,
@@ -129,6 +147,23 @@ function getHourlyIndicatorState(markets) {
     indicatorPendingCount: pendingCount,
     indicatorLoading: pendingCount > 0 && Boolean(indicatorRefreshRequest),
   };
+}
+
+export function startMarketRefreshLoop() {
+  if (marketRefreshTimer) return;
+
+  const refresh = async () => {
+    try {
+      const snapshot = await getCurrentSnapshot();
+      refreshHourlyIndicators(snapshot.markets);
+    } catch (error) {
+      console.warn("Background market refresh failed:", error.message);
+    }
+  };
+
+  void refresh();
+  marketRefreshTimer = setInterval(() => void refresh(), 10_000);
+  marketRefreshTimer.unref?.();
 }
 
 marketRouter.get("/markets", async (_request, response) => {

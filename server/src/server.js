@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectToDatabase } from "./db/connection.js";
-import { marketRouter, restoreMarketCache } from "./routes/marketRoutes.js";
+import { marketRouter, restoreMarketCache, startMarketRefreshLoop } from "./routes/marketRoutes.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 5000;
@@ -29,17 +29,18 @@ app.use((_request, response) => {
   response.status(404).json({ message: "Route not found." });
 });
 
-async function startServer() {
+async function startMarketServices() {
   try {
     await connectToDatabase();
     await restoreMarketCache();
-    app.listen(port, () => {
-      console.info(`Candle Mind API listening at http://localhost:${port}`);
-    });
   } catch (error) {
-    console.error("Could not start Candle Mind:", error.message);
-    process.exitCode = 1;
+    console.warn("Starting without the optional saved market cache:", error.message);
   }
+
 }
 
-void startServer();
+app.listen(port, () => {
+  console.info(`Candle Mind API listening at http://localhost:${port}`);
+  startMarketRefreshLoop();
+  void startMarketServices();
+});

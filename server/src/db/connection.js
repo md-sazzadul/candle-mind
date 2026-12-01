@@ -20,9 +20,15 @@ export async function readSavedSnapshot() {
   const document = await MarketSnapshot.findById("latest").lean();
   if (!document) return null;
 
+  const markets = document.markets.map((market) => ({
+    ...market,
+    quoteAsset: market.quoteAsset || "USDT",
+  }));
+
   return {
     updatedAt: document.updatedAt,
-    markets: document.markets,
+    markets,
+    quoteAssets: [...new Set(markets.map(({ quoteAsset }) => quoteAsset))].sort(),
   };
 }
 

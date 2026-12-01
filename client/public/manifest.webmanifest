@@ -2,13 +2,13 @@
   "id": "/",
   "name": "Candle Mind — Spot Markets",
   "short_name": "Candle Mind",
-  "description": "Live prices for Binance Spot markets quoted in USDT.",
+  "description": "Live prices and hourly moving averages for Binance Spot pairs quoted in USDT.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0c1014",
-  "theme_color": "#0c1014",
+  "background_color": "#090c12",
+  "theme_color": "#090c12",
   "icons": [
     {
       "src": "/icons/app-icon-192.png",

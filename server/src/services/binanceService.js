@@ -6,13 +6,13 @@ let symbolsRequest = null;
 
 function getBaseUrls() {
   const configuredUrl = process.env.BINANCE_MARKET_DATA_URL?.trim();
-  const defaultUrls = [
+  const publicUrls = [
     "https://data-api.binance.vision",
     "https://api.binance.com",
     "https://api1.binance.com",
   ];
 
-  return [...new Set([configuredUrl, ...defaultUrls]
+  return [...new Set([configuredUrl, ...publicUrls]
     .filter(Boolean)
     .map((url) => url.replace(/\/$/, "")))];
 }
@@ -27,10 +27,7 @@ async function getJson(path) {
         signal: AbortSignal.timeout(12_000),
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     } catch (error) {
       failures.push(`${baseUrl.replace(/^https?:\/\//, "")}: ${error.message}`);
@@ -41,12 +38,12 @@ async function getJson(path) {
 }
 
 function isTradableSpotSymbol(symbol) {
-  const spotAllowed = typeof symbol.isSpotTradingAllowed === "boolean"
+  const hasSpotPermission = typeof symbol.isSpotTradingAllowed === "boolean"
     ? symbol.isSpotTradingAllowed
     : symbol.permissions?.includes("SPOT") ||
       symbol.permissionSets?.some((permissionSet) => permissionSet.includes("SPOT"));
 
-  return symbol.status === "TRADING" && symbol.quoteAsset === "USDT" && spotAllowed;
+  return symbol.status === "TRADING" && symbol.quoteAsset === "USDT" && hasSpotPermission;
 }
 
 async function loadEligibleSymbols() {
@@ -59,7 +56,7 @@ async function loadEligibleSymbols() {
       .then((exchangeInfo) => {
         cachedSymbols = exchangeInfo.symbols
           .filter(isTradableSpotSymbol)
-          .map(({ symbol, baseAsset }) => ({ symbol, baseAsset }))
+          .map(({ symbol, baseAsset, quoteAsset }) => ({ symbol, baseAsset, quoteAsset }))
           .sort((left, right) => left.symbol.localeCompare(right.symbol));
         symbolsFetchedAt = Date.now();
         return cachedSymbols;
@@ -81,15 +78,17 @@ export async function fetchMarketSnapshot() {
   const priceBySymbol = new Map(allPrices.map(({ symbol, price }) => [symbol, price]));
   const markets = eligibleSymbols
     .filter(({ symbol }) => priceBySymbol.has(symbol))
-    .map(({ symbol, baseAsset }) => ({
+    .map(({ symbol, baseAsset, quoteAsset }) => ({
       symbol,
       baseAsset,
+      quoteAsset,
       price: priceBySymbol.get(symbol),
     }));
 
   return {
     updatedAt: new Date(),
     markets,
+    quoteAssets: [...new Set(markets.map(({ quoteAsset }) => quoteAsset))].sort(),
   };
 }
 
@@ -103,10 +102,9 @@ export async function fetchHourlySma(symbol) {
 
   function averageClose(period) {
     if (latest200.length < period) return null;
-
-    const closeCandles = latest200.slice(-period);
-    const total = closeCandles.reduce((sum, candle) => sum + Number(candle[4]), 0);
-    return total / period;
+    const closes = latest200.slice(-period).map((candle) => Number(candle[4]));
+    if (closes.some((close) => !Number.isFinite(close))) return null;
+    return closes.reduce((sum, close) => sum + close, 0) / period;
   }
 
   return {
