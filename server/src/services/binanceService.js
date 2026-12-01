@@ -1,8 +1,13 @@
 const SYMBOL_CACHE_TTL_MS = 5 * 60 * 1_000;
+const REQUEST_SPACING_MS = 180;
+const DEFAULT_RATE_LIMIT_DELAY_MS = 5_000;
+const DEFAULT_IP_BAN_DELAY_MS = 60 * 60 * 1_000;
 
 let cachedSymbols = null;
 let symbolsFetchedAt = 0;
 let symbolsRequest = null;
+let nextRequestAt = 0;
+let rateLimitCooldownUntil = 0;
 
 function getBaseUrls() {
   const configuredUrl = process.env.BINANCE_MARKET_DATA_URL?.trim();
@@ -22,19 +27,50 @@ async function getJson(path) {
 
   for (const baseUrl of getBaseUrls()) {
     try {
+      await waitForRequestSlot();
       const response = await fetch(`${baseUrl}${path}`, {
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(12_000),
       });
 
+      if (response.status === 429 || response.status === 418) {
+        const retryAfter = response.headers.get("retry-after")?.trim();
+        const retryAfterSeconds = retryAfter ? Number(retryAfter) : NaN;
+        const retryAfterDate = retryAfter ? Date.parse(retryAfter) : NaN;
+        const retryDelayMs = Number.isFinite(retryAfterSeconds)
+          ? retryAfterSeconds * 1_000
+          : Number.isFinite(retryAfterDate)
+            ? retryAfterDate - Date.now()
+            : response.status === 418 ? DEFAULT_IP_BAN_DELAY_MS : DEFAULT_RATE_LIMIT_DELAY_MS;
+        const cooldownMs = Math.max(1_000, retryDelayMs);
+        rateLimitCooldownUntil = Math.max(rateLimitCooldownUntil, Date.now() + cooldownMs);
+        const error = new Error(
+          `Binance returned HTTP ${response.status}; requests paused for ${Math.ceil(cooldownMs / 1_000)} seconds.`,
+        );
+        error.rateLimited = true;
+        throw error;
+      }
+
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     } catch (error) {
+      if (error.rateLimited) throw error;
       failures.push(`${baseUrl.replace(/^https?:\/\//, "")}: ${error.message}`);
     }
   }
 
   throw new Error(`All Binance market-data endpoints failed (${failures.join("; ")}).`);
+}
+
+async function waitForRequestSlot() {
+  while (true) {
+    const now = Date.now();
+    const startsAt = Math.max(now, nextRequestAt, rateLimitCooldownUntil);
+    nextRequestAt = startsAt + REQUEST_SPACING_MS;
+    const delay = startsAt - now;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (Date.now() >= rateLimitCooldownUntil) return;
+  }
 }
 
 function isTradableSpotSymbol(symbol) {

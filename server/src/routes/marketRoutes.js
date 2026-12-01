@@ -7,13 +7,11 @@ export const marketRouter = Router();
 const REFRESH_INTERVAL_MS = 30_000;
 const HOUR_MS = 60 * 60 * 1_000;
 const INDICATOR_CONCURRENCY = 4;
-const INDICATOR_REQUEST_SPACING_MS = 180;
 const INDICATOR_RETRY_DELAY_MS = 5 * 60 * 1_000;
 let currentSnapshot = null;
 let refreshRequest = null;
 let indicatorRefreshRequest = null;
 let marketRefreshTimer = null;
-let nextIndicatorRequestAt = 0;
 const hourlyIndicators = new Map();
 const indicatorFailures = new Map();
 
@@ -65,14 +63,6 @@ async function getCurrentSnapshot() {
   }
 }
 
-async function waitForIndicatorSlot() {
-  const now = Date.now();
-  const startsAt = Math.max(now, nextIndicatorRequestAt);
-  nextIndicatorRequestAt = startsAt + INDICATOR_REQUEST_SPACING_MS;
-  const delay = startsAt - now;
-  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-}
-
 function refreshHourlyIndicators(markets) {
   const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
   const now = Date.now();
@@ -96,7 +86,6 @@ function refreshHourlyIndicators(markets) {
       nextIndex += 1;
 
       try {
-        await waitForIndicatorSlot();
         const indicator = await fetchHourlySma(symbol);
         hourlyIndicators.set(symbol, {
           ...indicator,

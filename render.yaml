@@ -2,7 +2,7 @@ services:
   - type: web
     name: candle-mind
     runtime: node
-    plan: 0.5c-512mb
+    plan: free
     region: singapore
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start

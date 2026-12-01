@@ -10,7 +10,7 @@ The site only uses public market data. It does not connect to a Binance account 
 - Prices refresh every 30 seconds.
 - Each SMA is calculated from closing prices of completed 1-hour candles. A value remains blank until enough candles are available.
 - Hourly averages are fetched in a paced background queue. After a cold start, they fill in progressively while the server continues serving prices and the dashboard.
-- Binance public endpoints are tried in sequence, so a problem with one market-data host does not immediately stop updates.
+- Binance public endpoints are tried in sequence for connection and server errors. HTTP 429/418 responses stop host fallback and pause all requests for Binance's `Retry-After` period.
 - The browser keeps a copy of the last received snapshot for a useful view during a brief connection interruption.
 
 ## Run locally
@@ -32,13 +32,13 @@ npm run build
 npm start
 ```
 
-## Always-on hosting
+## Free hosting on Render
 
-The Render Blueprint in `render.yaml` uses Render's paid `0.5c-512mb` web service plan. Paid Render web services do not spin down from inactivity; its free plan sleeps after 15 minutes without traffic and can take about a minute to wake. Review Render's [compute plans](https://render.com/docs/compute-plans) and [free service limits](https://render.com/docs/free) before applying the Blueprint, since the paid service will be billed to the Render account.
+The Render Blueprint in `render.yaml` uses the Free web service plan. It serves the React app and Express API from one public `onrender.com` URL. The free service sleeps after 15 minutes without traffic and can take about a minute to wake. The background SMA scan pauses while the service is asleep and fills in progressively after it wakes.
 
-To publish it, connect the repository to Render and create or sync a Blueprint from the repository's `render.yaml`. Render will build the client, start the API, and serve both from the same URL. The configured `/api/health` endpoint is used for health checks. New commits to the configured branch deploy automatically.
+To publish it, connect `md-sazzadul/candle-mind` on the `main` branch to Render and create or sync a Blueprint from `render.yaml`. Render will build the client, start the API, and serve both from the same URL. The configured `/api/health` endpoint is used for health checks. New commits to the configured branch deploy automatically.
 
-Always-on compute prevents idle sleep; it cannot guarantee uninterrupted service during provider maintenance, redeploys, or an upstream Binance outage. The dashboard shows a delayed-data status and retains the last received market snapshot when market data is temporarily unavailable.
+The free Render workspace includes 5 GB of monthly outbound bandwidth shared across its services. If the workspace exceeds that amount, Render may bill the account when a payment method is attached, or suspend free services when no payment method is attached. Monitor usage in Render and review its [free service limits](https://render.com/docs/free) and [bandwidth rules](https://render.com/docs/outbound-bandwidth). Free hosting does not guarantee always-warm availability. The dashboard shows delayed-data status and keeps the last received browser snapshot during a brief connection interruption.
 
 ## Configuration
 
