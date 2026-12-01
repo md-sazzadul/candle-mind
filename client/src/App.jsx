@@ -31,6 +31,7 @@ function InstallIcon() {
 }
 
 function formatPrice(price) {
+  if (price == null || price === "") return "—";
   const value = Number(price);
   if (!Number.isFinite(value)) return "—";
 
@@ -249,7 +250,12 @@ function App() {
                 </span>
                 <h2 id="market-table-title">All markets</h2>
               </div>
-              <p className="panel-subtitle">Live prices for active USDT trading pairs</p>
+              <p className="panel-subtitle">
+                Live prices and completed-candle 1-hour SMAs for active USDT pairs
+                {snapshot?.indicatorLoading
+                  ? ` · Loading averages for ${snapshot.indicatorPendingCount.toLocaleString()} pairs`
+                  : ""}
+              </p>
             </div>
 
             <label className="search-box">
@@ -288,8 +294,17 @@ function App() {
                     <td>
                       <span className="pair-cell">
                         <span className="pair-icon">{market.baseAsset?.slice(0, 1) || market.symbol.slice(0, 1)}</span>
-                        <span className="pair-symbol">{market.baseAsset || market.symbol.replace(/USDT$/, "")}</span>
-                        <span className="pair-quote">/ USDT</span>
+                        <span className="pair-details">
+                          <span className="pair-heading">
+                            <span className="pair-symbol">{market.baseAsset || market.symbol.replace(/USDT$/, "")}</span>
+                            <span className="pair-quote">/ USDT</span>
+                          </span>
+                          <span className="pair-indicators" aria-label="1-hour simple moving averages">
+                            <span className="indicator-value"><span>SMA(50)</span> {formatPrice(snapshot.indicators?.[market.symbol]?.sma50)}</span>
+                            <span className="indicator-value"><span>SMA(200)</span> {formatPrice(snapshot.indicators?.[market.symbol]?.sma200)}</span>
+                            <span className="indicator-timeframe">1h</span>
+                          </span>
+                        </span>
                       </span>
                     </td>
                     <td className="price-cell">{formatPrice(market.price)} <span>USDT</span></td>
@@ -308,7 +323,7 @@ function App() {
 
           <div className="panel-footer">
             <span>{query ? `${visibleMarkets.length.toLocaleString()} matching pairs` : `${visibleMarkets.length.toLocaleString()} pairs`}</span>
-            <span className="source-note"><span className="source-dot" /> Prices via Binance public market data</span>
+            <span className="source-note"><span className="source-dot" /> Prices and hourly candles via Binance public market data</span>
           </div>
         </section>
 

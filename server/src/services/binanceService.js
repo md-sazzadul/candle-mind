@@ -4,21 +4,40 @@ let cachedSymbols = null;
 let symbolsFetchedAt = 0;
 let symbolsRequest = null;
 
-function getBaseUrl() {
-  return (process.env.BINANCE_MARKET_DATA_URL || "https://data-api.binance.vision").replace(/\/$/, "");
+function getBaseUrls() {
+  const configuredUrl = process.env.BINANCE_MARKET_DATA_URL?.trim();
+  const defaultUrls = [
+    "https://data-api.binance.vision",
+    "https://api.binance.com",
+    "https://api1.binance.com",
+  ];
+
+  return [...new Set([configuredUrl, ...defaultUrls]
+    .filter(Boolean)
+    .map((url) => url.replace(/\/$/, "")))];
 }
 
 async function getJson(path) {
-  const response = await fetch(`${getBaseUrl()}${path}`, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(12_000),
-  });
+  const failures = [];
 
-  if (!response.ok) {
-    throw new Error(`Binance market data returned HTTP ${response.status}.`);
+  for (const baseUrl of getBaseUrls()) {
+    try {
+      const response = await fetch(`${baseUrl}${path}`, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      failures.push(`${baseUrl.replace(/^https?:\/\//, "")}: ${error.message}`);
+    }
   }
 
-  return response.json();
+  throw new Error(`All Binance market-data endpoints failed (${failures.join("; ")}).`);
 }
 
 function isTradableSpotSymbol(symbol) {
@@ -71,5 +90,28 @@ export async function fetchMarketSnapshot() {
   return {
     updatedAt: new Date(),
     markets,
+  };
+}
+
+export async function fetchHourlySma(symbol) {
+  const candles = await getJson(
+    `/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=1h&limit=201`,
+  );
+  const now = Date.now();
+  const closedCandles = candles.filter((candle) => Number(candle[6]) < now);
+  const latest200 = closedCandles.slice(-200);
+
+  function averageClose(period) {
+    if (latest200.length < period) return null;
+
+    const closeCandles = latest200.slice(-period);
+    const total = closeCandles.reduce((sum, candle) => sum + Number(candle[4]), 0);
+    return total / period;
+  }
+
+  return {
+    candleOpenTime: latest200.length ? Number(latest200.at(-1)[0]) : null,
+    sma50: averageClose(50),
+    sma200: averageClose(200),
   };
 }

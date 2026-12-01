@@ -1,12 +1,18 @@
 import { Router } from "express";
 import { readSavedSnapshot, saveSnapshot } from "../db/connection.js";
-import { fetchMarketSnapshot } from "../services/binanceService.js";
+import { fetchHourlySma, fetchMarketSnapshot } from "../services/binanceService.js";
 
 export const marketRouter = Router();
 
 const REFRESH_INTERVAL_MS = 30_000;
+const HOUR_MS = 60 * 60 * 1_000;
+const INDICATOR_CONCURRENCY = 4;
+const INDICATOR_RETRY_DELAY_MS = 5 * 60 * 1_000;
 let currentSnapshot = null;
 let refreshRequest = null;
+let indicatorRefreshRequest = null;
+const hourlyIndicators = new Map();
+const indicatorFailures = new Map();
 
 export async function restoreMarketCache() {
   currentSnapshot = await readSavedSnapshot();
@@ -48,10 +54,92 @@ async function getCurrentSnapshot() {
   }
 }
 
+function refreshHourlyIndicators(markets) {
+  const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+  const now = Date.now();
+  const symbolsToRefresh = markets
+    .map(({ symbol }) => symbol)
+    .filter((symbol) => {
+      const cached = hourlyIndicators.get(symbol);
+      const lastFailureAt = indicatorFailures.get(symbol);
+      return cached?.checkedAtHour !== checkedAtHour &&
+        (!lastFailureAt || now - lastFailureAt >= INDICATOR_RETRY_DELAY_MS);
+    });
+
+  if (!symbolsToRefresh.length || indicatorRefreshRequest) return;
+
+  let nextIndex = 0;
+  let failureCount = 0;
+  let firstFailure = null;
+  const worker = async () => {
+    while (nextIndex < symbolsToRefresh.length) {
+      const symbol = symbolsToRefresh[nextIndex];
+      nextIndex += 1;
+
+      try {
+        const indicator = await fetchHourlySma(symbol);
+        hourlyIndicators.set(symbol, { ...indicator, checkedAtHour });
+        indicatorFailures.delete(symbol);
+      } catch (error) {
+        indicatorFailures.set(symbol, Date.now());
+        failureCount += 1;
+        firstFailure ??= error;
+      }
+    }
+  };
+
+  indicatorRefreshRequest = Promise.all(
+    Array.from(
+      { length: Math.min(INDICATOR_CONCURRENCY, symbolsToRefresh.length) },
+      () => worker(),
+    ),
+  ).finally(() => {
+    if (failureCount) {
+      console.warn(
+        `Could not load 1-hour candles for ${failureCount} market pair(s):`,
+        firstFailure?.message,
+      );
+    }
+    indicatorRefreshRequest = null;
+  });
+}
+
+function getHourlyIndicatorState(markets) {
+  const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+  const indicators = {};
+  let pendingCount = 0;
+
+  for (const { symbol } of markets) {
+    const cached = hourlyIndicators.get(symbol);
+    if (!cached || cached.checkedAtHour !== checkedAtHour) {
+      pendingCount += 1;
+    }
+    if (cached) {
+      indicators[symbol] = {
+        candleOpenTime: cached.candleOpenTime,
+        sma50: cached.sma50,
+        sma200: cached.sma200,
+      };
+    }
+  }
+
+  return {
+    indicatorTimeframe: "1h",
+    indicators,
+    indicatorPendingCount: pendingCount,
+    indicatorLoading: pendingCount > 0 && Boolean(indicatorRefreshRequest),
+  };
+}
+
 marketRouter.get("/markets", async (_request, response) => {
   try {
     const snapshot = await getCurrentSnapshot();
-    response.json({ ...snapshot, refreshIntervalMs: REFRESH_INTERVAL_MS });
+    refreshHourlyIndicators(snapshot.markets);
+    response.json({
+      ...snapshot,
+      ...getHourlyIndicatorState(snapshot.markets),
+      refreshIntervalMs: REFRESH_INTERVAL_MS,
+    });
   } catch (error) {
     console.error("Market refresh failed:", error.message);
     response.status(503).json({

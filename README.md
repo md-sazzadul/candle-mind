@@ -1,20 +1,20 @@
 # Candle Mind
 
-Candle Mind is a zero-cost-first Binance Spot market dashboard built with the MERN stack. Version 1 shows active USDT spot pairs, their latest prices, and when the displayed snapshot was received. It refreshes while the page is open every 30 seconds.
+Candle Mind is a zero-cost-first Binance Spot market dashboard built with the MERN stack. Version 2 shows active USDT spot pairs, their latest prices, and their 1-hour SMA(50) and SMA(200) values. Market prices refresh every 30 seconds; hourly averages use completed candles and refresh once per hour.
 
-This version only reads public market data. It does not calculate indicators, connect to a personal Binance account, or place orders.
+This version only reads public market data. It calculates simple moving averages from the closing prices of completed 1-hour candles. An average stays unavailable until Binance has enough candles for that pair. It does not connect to a personal Binance account or place orders.
 
 ## What is included
 
 - A React dashboard that lists active Binance Spot pairs quoted in USDT.
-- An Express API that gets public market data from Binance and refreshes its shared cache at most once every 30 seconds.
+- An Express API that gets public market data from Binance, falls back across public endpoints, refreshes its shared price cache at most once every 30 seconds, and caches hourly moving averages for each pair.
 - An optional MongoDB snapshot so the latest view can survive an API restart. The app works without MongoDB in local memory-only mode.
 - A pair search box, last-update time, loading/error states, and a responsive layout.
 
 ## How the data flows
 
 ```text
-Binance public Spot API
+Binance public Spot API (prices, metadata, hourly candles)
         │
         ▼
 Express API ─── optional MongoDB snapshot
@@ -129,10 +129,10 @@ Do not select GitHub options that add a README, license, or `.gitignore` during 
 
 ## Planned development path
 
-1. Version 1: live Binance USDT spot-pair dashboard (current scope).
-2. Add candle history and indicator calculations such as RSI, EMA, and MACD after deciding their timeframes and exact rules.
+1. Version 1: live Binance USDT spot-pair dashboard.
+2. Version 2: 1-hour SMA(50) and SMA(200) values beneath each pair (current scope).
 3. Add saved indicator settings and watchlists; MongoDB can store them.
 4. Add paper-trading or backtesting before considering any real order placement.
 5. Only if explicitly needed, design read-only account access and then a separately protected trading integration. Keep real trading keys disabled until the strategy and risk rules have been reviewed.
 
-The next decisions for indicator work are: which indicators, candle interval, signal rules, and whether the first signal version should only display signals or also send alerts.
+The next decisions for future signal work are: which rules to apply to the indicators and whether signals should only display or also send alerts.
