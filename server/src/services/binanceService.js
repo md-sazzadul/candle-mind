@@ -5,7 +5,6 @@ const DEFAULT_IP_BAN_DELAY_MS = 60 * 60 * 1_000;
 const RATE_LIMIT_SAFETY_BUFFER_MS = 60_000;
 const MARKET_STREAM_URL = process.env.BINANCE_MARKET_DATA_WS_URL?.trim() ||
   "wss://data-stream.binance.vision/ws";
-const MARKET_STREAM_LIMIT = 1_024;
 const MARKET_STREAM_RECONNECT_DELAY_MS = 10_000;
 const MARKET_STREAM_ROTATE_MS = 23 * 60 * 60 * 1_000;
 
@@ -16,7 +15,6 @@ let nextRequestAt = 0;
 let rateLimitCooldownUntil = 0;
 let rateLimitStatus = null;
 let streamGeneration = 0;
-let streamSymbolsKey = "";
 let streamSocket = null;
 let streamReconnectTimer = null;
 let streamRotationTimer = null;
@@ -115,27 +113,16 @@ function clearMarketStreamTimers() {
   streamRotationTimer = null;
 }
 
-export function startBinanceMarketStream(markets, handlers) {
-  const symbols = [...new Set(markets.map(({ symbol }) => symbol.toLowerCase()))].sort();
-  const symbolsKey = symbols.join(",");
-  if (symbolsKey === streamSymbolsKey && (streamSocket || streamReconnectTimer)) return;
+export function startBinanceMarketStream(handlers) {
+  if (streamSocket || streamReconnectTimer) return;
 
   streamGeneration += 1;
   const generation = streamGeneration;
-  streamSymbolsKey = symbolsKey;
   marketStreamHandlers = handlers;
   marketStreamConnected = false;
   clearMarketStreamTimers();
   streamSocket?.close();
   streamSocket = null;
-
-  const subscriptions = ["!miniTicker@arr", ...symbols.map((symbol) => `${symbol}@kline_1h`)];
-  if (subscriptions.length > MARKET_STREAM_LIMIT) {
-    console.error(
-      `Binance market stream needs ${subscriptions.length} subscriptions; the connection limit is ${MARKET_STREAM_LIMIT}.`,
-    );
-    return;
-  }
 
   const connect = () => {
     if (generation !== streamGeneration) return;
@@ -153,10 +140,10 @@ export function startBinanceMarketStream(markets, handlers) {
     streamSocket = socket;
     socket.addEventListener("open", () => {
       if (generation !== streamGeneration || socket !== streamSocket) return;
-      socket.send(JSON.stringify({ method: "SUBSCRIBE", params: subscriptions, id: 1 }));
+      socket.send(JSON.stringify({ method: "SUBSCRIBE", params: ["!miniTicker@arr"], id: 1 }));
       marketStreamConnected = true;
       marketStreamLastMessageAt = Date.now();
-      console.info(`Connected to Binance market stream for ${symbols.length} USDT pairs.`);
+      console.info("Connected to Binance all-market price stream.");
       streamRotationTimer = setTimeout(() => socket.close(), MARKET_STREAM_ROTATE_MS);
       streamRotationTimer.unref?.();
     });
@@ -175,13 +162,7 @@ export function startBinanceMarketStream(markets, handlers) {
           return;
         }
 
-        if (payload.e === "kline" && payload.k?.x) {
-          marketStreamHandlers?.onClosedCandle?.({
-            symbol: payload.s,
-            candleOpenTime: Number(payload.k.t),
-            close: Number(payload.k.c),
-          });
-        } else if (payload.e === "serverShutdown") {
+        if (payload.e === "serverShutdown") {
           socket.close();
         } else if (payload.code) {
           console.warn("Binance market stream rejected a message:", payload.msg || payload.code);
@@ -272,10 +253,6 @@ export async function fetchHourlySma(symbol) {
   const now = Date.now();
   const closedCandles = candles.filter((candle) => Number(candle[6]) < now);
   const latest200 = closedCandles.slice(-200);
-  const candlesClosed = latest200.map((candle) => ({
-    candleOpenTime: Number(candle[0]),
-    close: Number(candle[4]),
-  }));
 
   function averageClose(period) {
     if (latest200.length < period) return null;
@@ -286,7 +263,6 @@ export async function fetchHourlySma(symbol) {
 
   return {
     candleOpenTime: latest200.length ? Number(latest200.at(-1)[0]) : null,
-    candles: candlesClosed,
     sma50: averageClose(50),
     sma200: averageClose(200),
   };
