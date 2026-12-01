@@ -3,12 +3,15 @@ import { readSavedSnapshot, saveSnapshot } from "../db/connection.js";
 import {
   fetchHourlySma,
   fetchMarketSnapshot,
+  getMarketStreamStatus,
   getRateLimitCooldownRemainingMs,
+  startBinanceMarketStream,
 } from "../services/binanceService.js";
 
 export const marketRouter = Router();
 
 const REFRESH_INTERVAL_MS = 30_000;
+const REST_FALLBACK_AFTER_MS = 60_000;
 const HOUR_MS = 60 * 60 * 1_000;
 const INDICATOR_CONCURRENCY = 4;
 const INDICATOR_RETRY_DELAY_MS = 5 * 60 * 1_000;
@@ -41,8 +44,12 @@ export async function restoreMarketCache() {
 }
 
 async function getCurrentSnapshot() {
-  const ageMs = currentSnapshot ? Date.now() - new Date(currentSnapshot.updatedAt).getTime() : Infinity;
-  if (currentSnapshot && ageMs < REFRESH_INTERVAL_MS) {
+  const now = Date.now();
+  const ageMs = currentSnapshot ? now - new Date(currentSnapshot.updatedAt).getTime() : Infinity;
+  const streamStatus = getMarketStreamStatus();
+  const streamIsFresh = streamStatus.connected &&
+    streamStatus.lastMessageAt && now - streamStatus.lastMessageAt < REST_FALLBACK_AFTER_MS;
+  if (currentSnapshot && (streamIsFresh || ageMs < REST_FALLBACK_AFTER_MS)) {
     return { ...currentSnapshot, stale: false };
   }
 
@@ -92,18 +99,69 @@ async function getCurrentSnapshot() {
   }
 }
 
+function mergeHourlyCandles(symbol, candles, { backfilled = false } = {}) {
+  const existing = hourlyIndicators.get(symbol);
+  const existingCandles = existing?.candles ?? [];
+  const candlesByOpenTime = new Map(
+    existingCandles.map((candle) => [candle.candleOpenTime, candle]),
+  );
+
+  for (const candle of candles) {
+    if (Number.isFinite(candle.candleOpenTime) && Number.isFinite(candle.close)) {
+      candlesByOpenTime.set(candle.candleOpenTime, candle);
+    }
+  }
+
+  const latestCandles = [...candlesByOpenTime.values()]
+    .sort((left, right) => left.candleOpenTime - right.candleOpenTime)
+    .slice(-200);
+  const closes = latestCandles.map(({ close }) => close);
+  const latestCandle = latestCandles.at(-1);
+  const average = (period) => closes.length >= period
+    ? closes.slice(-period).reduce((sum, close) => sum + close, 0) / period
+    : null;
+
+  hourlyIndicators.set(symbol, {
+    candles: latestCandles,
+    backfilled: Boolean(existing?.backfilled || backfilled),
+    candleOpenTime: latestCandle?.candleOpenTime ?? null,
+    sma50: average(50),
+    sma200: average(200),
+    checkedAtHour: latestCandle
+      ? Math.floor((latestCandle.candleOpenTime + HOUR_MS) / HOUR_MS) * HOUR_MS
+      : 0,
+  });
+}
+
+function applyMarketPriceUpdates(updates) {
+  if (!currentSnapshot) return;
+
+  const priceBySymbol = new Map(updates.map(({ symbol, price }) => [symbol, price]));
+  let changed = false;
+  const markets = currentSnapshot.markets.map((market) => {
+    const price = priceBySymbol.get(market.symbol);
+    if (price === undefined || price === market.price) return market;
+    changed = true;
+    return { ...market, price };
+  });
+
+  if (changed) currentSnapshot = { ...currentSnapshot, updatedAt: new Date(), markets };
+}
+
+function applyClosedCandle({ symbol, candleOpenTime, close }) {
+  if (!symbol || !Number.isFinite(candleOpenTime) || !Number.isFinite(close)) return;
+  mergeHourlyCandles(symbol, [{ candleOpenTime, close }]);
+}
+
 function refreshHourlyIndicators(markets) {
   if (getRateLimitCooldownRemainingMs() > 0) return;
 
-  const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
   const now = Date.now();
   const symbolsToRefresh = markets
     .map(({ symbol }) => symbol)
     .filter((symbol) => {
-      const cached = hourlyIndicators.get(symbol);
       const retryAt = indicatorRetryAt.get(symbol);
-      return cached?.checkedAtHour !== checkedAtHour &&
-        (!retryAt || now >= retryAt);
+      return !hourlyIndicators.get(symbol)?.backfilled && (!retryAt || now >= retryAt);
     });
 
   if (!symbolsToRefresh.length || indicatorRefreshRequest) return;
@@ -118,10 +176,7 @@ function refreshHourlyIndicators(markets) {
 
       try {
         const indicator = await fetchHourlySma(symbol);
-        hourlyIndicators.set(symbol, {
-          ...indicator,
-          checkedAtHour: Math.floor(Date.now() / HOUR_MS) * HOUR_MS,
-        });
+        mergeHourlyCandles(symbol, indicator.candles, { backfilled: true });
         indicatorRetryAt.delete(symbol);
       } catch (error) {
         if (error.rateLimited) {
@@ -161,13 +216,12 @@ function refreshHourlyIndicators(markets) {
 }
 
 function getHourlyIndicatorState(markets) {
-  const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
   const indicators = {};
   let pendingCount = 0;
 
   for (const { symbol } of markets) {
     const cached = hourlyIndicators.get(symbol);
-    if (!cached || cached.checkedAtHour !== checkedAtHour) pendingCount += 1;
+    if (!cached || cached.sma200 === null) pendingCount += 1;
     if (cached) {
       indicators[symbol] = {
         candleOpenTime: cached.candleOpenTime,
@@ -189,11 +243,15 @@ export function startMarketRefreshLoop() {
   if (marketRefreshTimer) return;
 
   const refresh = async () => {
-    if (getRateLimitCooldownRemainingMs() > 0) return;
-
     try {
       const snapshot = await getCurrentSnapshot();
-      if (!snapshot.stale) refreshHourlyIndicators(snapshot.markets);
+      startBinanceMarketStream(snapshot.markets, {
+        onPrices: applyMarketPriceUpdates,
+        onClosedCandle: applyClosedCandle,
+      });
+      if (!snapshot.stale && getRateLimitCooldownRemainingMs() === 0) {
+        refreshHourlyIndicators(snapshot.markets);
+      }
     } catch (error) {
       if (!error.rateLimited) {
         console.warn("Background market refresh failed:", error.message);
