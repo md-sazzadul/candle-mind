@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { readSavedSnapshot, saveSnapshot } from "../db/connection.js";
-import { fetchHourlySma, fetchMarketSnapshot } from "../services/binanceService.js";
+import {
+  fetchHourlySma,
+  fetchMarketSnapshot,
+  getRateLimitCooldownRemainingMs,
+} from "../services/binanceService.js";
 
 export const marketRouter = Router();
 
@@ -13,7 +17,16 @@ let refreshRequest = null;
 let indicatorRefreshRequest = null;
 let marketRefreshTimer = null;
 const hourlyIndicators = new Map();
-const indicatorFailures = new Map();
+const indicatorRetryAt = new Map();
+
+function createRateLimitError(retryAfterMs) {
+  const error = new Error(
+    `Binance rate limit is active. Retrying in about ${Math.ceil(retryAfterMs / 1_000)} seconds.`,
+  );
+  error.rateLimited = true;
+  error.retryAfterMs = retryAfterMs;
+  return error;
+}
 
 export async function restoreMarketCache() {
   const restoredSnapshot = await readSavedSnapshot();
@@ -31,6 +44,19 @@ async function getCurrentSnapshot() {
   const ageMs = currentSnapshot ? Date.now() - new Date(currentSnapshot.updatedAt).getTime() : Infinity;
   if (currentSnapshot && ageMs < REFRESH_INTERVAL_MS) {
     return { ...currentSnapshot, stale: false };
+  }
+
+  const cooldownMs = getRateLimitCooldownRemainingMs();
+  if (cooldownMs > 0) {
+    if (currentSnapshot) {
+      return {
+        ...currentSnapshot,
+        stale: true,
+        message: "Binance has rate limited this server. Showing the last available market data.",
+        retryAfterMs: cooldownMs,
+      };
+    }
+    throw createRateLimitError(cooldownMs);
   }
 
   if (!refreshRequest) {
@@ -56,7 +82,10 @@ async function getCurrentSnapshot() {
       return {
         ...currentSnapshot,
         stale: true,
-        message: "Binance could not be reached. Showing the last available market data.",
+        message: error.rateLimited
+          ? "Binance has rate limited this server. Showing the last available market data."
+          : "Binance could not be reached. Showing the last available market data.",
+        ...(error.rateLimited ? { retryAfterMs: error.retryAfterMs } : {}),
       };
     }
     throw error;
@@ -64,15 +93,17 @@ async function getCurrentSnapshot() {
 }
 
 function refreshHourlyIndicators(markets) {
+  if (getRateLimitCooldownRemainingMs() > 0) return;
+
   const checkedAtHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
   const now = Date.now();
   const symbolsToRefresh = markets
     .map(({ symbol }) => symbol)
     .filter((symbol) => {
       const cached = hourlyIndicators.get(symbol);
-      const lastFailureAt = indicatorFailures.get(symbol);
+      const retryAt = indicatorRetryAt.get(symbol);
       return cached?.checkedAtHour !== checkedAtHour &&
-        (!lastFailureAt || now - lastFailureAt >= INDICATOR_RETRY_DELAY_MS);
+        (!retryAt || now >= retryAt);
     });
 
   if (!symbolsToRefresh.length || indicatorRefreshRequest) return;
@@ -91,9 +122,25 @@ function refreshHourlyIndicators(markets) {
           ...indicator,
           checkedAtHour: Math.floor(Date.now() / HOUR_MS) * HOUR_MS,
         });
-        indicatorFailures.delete(symbol);
+        indicatorRetryAt.delete(symbol);
       } catch (error) {
-        indicatorFailures.set(symbol, Date.now());
+        if (error.rateLimited) {
+          const retryAt = Date.now() + Math.max(
+            error.retryAfterMs ?? 0,
+            getRateLimitCooldownRemainingMs(),
+          );
+          indicatorRetryAt.set(symbol, Math.max(indicatorRetryAt.get(symbol) ?? 0, retryAt));
+          for (let index = nextIndex; index < symbolsToRefresh.length; index += 1) {
+            const pendingSymbol = symbolsToRefresh[index];
+            indicatorRetryAt.set(
+              pendingSymbol,
+              Math.max(indicatorRetryAt.get(pendingSymbol) ?? 0, retryAt),
+            );
+          }
+          nextIndex = symbolsToRefresh.length;
+        } else {
+          indicatorRetryAt.set(symbol, Date.now() + INDICATOR_RETRY_DELAY_MS);
+        }
         failureCount += 1;
         firstFailure ??= error;
       }
@@ -103,7 +150,7 @@ function refreshHourlyIndicators(markets) {
   indicatorRefreshRequest = Promise.all(
     Array.from({ length: Math.min(INDICATOR_CONCURRENCY, symbolsToRefresh.length) }, () => worker()),
   ).finally(() => {
-    if (failureCount) {
+    if (failureCount && !firstFailure?.rateLimited) {
       console.warn(
         `Could not load 1-hour candles for ${failureCount} market pair(s):`,
         firstFailure?.message,
@@ -142,11 +189,15 @@ export function startMarketRefreshLoop() {
   if (marketRefreshTimer) return;
 
   const refresh = async () => {
+    if (getRateLimitCooldownRemainingMs() > 0) return;
+
     try {
       const snapshot = await getCurrentSnapshot();
-      refreshHourlyIndicators(snapshot.markets);
+      if (!snapshot.stale) refreshHourlyIndicators(snapshot.markets);
     } catch (error) {
-      console.warn("Background market refresh failed:", error.message);
+      if (!error.rateLimited) {
+        console.warn("Background market refresh failed:", error.message);
+      }
     }
   };
 
@@ -158,16 +209,22 @@ export function startMarketRefreshLoop() {
 marketRouter.get("/markets", async (_request, response) => {
   try {
     const snapshot = await getCurrentSnapshot();
-    refreshHourlyIndicators(snapshot.markets);
+    if (!snapshot.stale) refreshHourlyIndicators(snapshot.markets);
     response.json({
       ...snapshot,
       ...getHourlyIndicatorState(snapshot.markets),
       refreshIntervalMs: REFRESH_INTERVAL_MS,
     });
   } catch (error) {
-    console.error("Market refresh failed:", error.message);
+    if (!error.rateLimited) console.error("Market refresh failed:", error.message);
+    if (error.rateLimited) {
+      response.set("Retry-After", String(Math.ceil(error.retryAfterMs / 1_000)));
+    }
     response.status(503).json({
-      message: "Could not load Binance market data. Please try again shortly.",
+      message: error.rateLimited
+        ? error.message
+        : "Could not load Binance market data. Please try again shortly.",
+      ...(error.rateLimited ? { retryAfterMs: error.retryAfterMs } : {}),
     });
   }
 });
