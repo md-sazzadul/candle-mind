@@ -6,6 +6,7 @@ const marketSchema = new mongoose.Schema(
     baseAsset: { type: String, required: true },
     quoteAsset: { type: String, required: true },
     price: { type: String, required: true },
+    quoteVolume: { type: String, default: "0" },
   },
   { _id: false },
 );

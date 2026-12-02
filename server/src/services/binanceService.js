@@ -157,7 +157,11 @@ export function startBinanceMarketStream(handlers) {
         if (Array.isArray(payload)) {
           const updates = payload
             .filter((ticker) => ticker.e === "24hrMiniTicker" && ticker.s && ticker.c)
-            .map((ticker) => ({ symbol: ticker.s, price: ticker.c }));
+            .map((ticker) => ({
+              symbol: ticker.s,
+              price: ticker.c,
+              quoteVolume: ticker.q,
+            }));
           if (updates.length) marketStreamHandlers?.onPrices?.(updates);
           return;
         }
@@ -224,19 +228,22 @@ async function loadEligibleSymbols() {
 }
 
 export async function fetchMarketSnapshot() {
-  const [eligibleSymbols, allPrices] = await Promise.all([
+  const [eligibleSymbols, allTickers] = await Promise.all([
     loadEligibleSymbols(),
-    getJson("/api/v3/ticker/price"),
+    getJson("/api/v3/ticker/24hr?type=MINI"),
   ]);
 
-  const priceBySymbol = new Map(allPrices.map(({ symbol, price }) => [symbol, price]));
+  const tickerBySymbol = new Map(allTickers.map(({ symbol, lastPrice, quoteVolume }) => [
+    symbol,
+    { price: lastPrice, quoteVolume },
+  ]));
   const markets = eligibleSymbols
-    .filter(({ symbol }) => priceBySymbol.has(symbol))
+    .filter(({ symbol }) => tickerBySymbol.has(symbol))
     .map(({ symbol, baseAsset, quoteAsset }) => ({
       symbol,
       baseAsset,
       quoteAsset,
-      price: priceBySymbol.get(symbol),
+      ...tickerBySymbol.get(symbol),
     }));
 
   return {

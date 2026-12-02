@@ -15,6 +15,7 @@ const REST_FALLBACK_AFTER_MS = 60_000;
 const HOUR_MS = 60 * 60 * 1_000;
 const INDICATOR_CONCURRENCY = 4;
 const INDICATOR_RETRY_DELAY_MS = 5 * 60 * 1_000;
+const TOP_MARKET_LIMIT = 20;
 let currentSnapshot = null;
 let refreshRequest = null;
 let indicatorRefreshRequest = null;
@@ -31,11 +32,25 @@ function createRateLimitError(retryAfterMs) {
   return error;
 }
 
+function getTopMarkets(markets) {
+  return [...markets]
+    .sort((left, right) => {
+      const leftVolume = Number(left.quoteVolume);
+      const rightVolume = Number(right.quoteVolume);
+      const safeLeftVolume = Number.isFinite(leftVolume) ? leftVolume : 0;
+      const safeRightVolume = Number.isFinite(rightVolume) ? rightVolume : 0;
+      return safeRightVolume - safeLeftVolume || left.symbol.localeCompare(right.symbol);
+    })
+    .slice(0, TOP_MARKET_LIMIT);
+}
+
 export async function restoreMarketCache() {
   const restoredSnapshot = await readSavedSnapshot();
   const savedSnapshot = restoredSnapshot && {
     ...restoredSnapshot,
-    markets: restoredSnapshot.markets.filter((market) => market.quoteAsset === "USDT"),
+    markets: restoredSnapshot.markets
+      .filter((market) => market.quoteAsset === "USDT")
+      .map((market) => ({ ...market, quoteVolume: market.quoteVolume ?? "0" })),
     quoteAssets: ["USDT"],
   };
   const savedAt = savedSnapshot ? new Date(savedSnapshot.updatedAt).getTime() : 0;
@@ -102,13 +117,16 @@ async function getCurrentSnapshot() {
 function applyMarketPriceUpdates(updates) {
   if (!currentSnapshot) return;
 
-  const priceBySymbol = new Map(updates.map(({ symbol, price }) => [symbol, price]));
+  const tickerBySymbol = new Map(updates.map((update) => [update.symbol, update]));
   let changed = false;
   const markets = currentSnapshot.markets.map((market) => {
-    const price = priceBySymbol.get(market.symbol);
-    if (price === undefined || price === market.price) return market;
+    const update = tickerBySymbol.get(market.symbol);
+    if (!update) return market;
+    const price = update.price ?? market.price;
+    const quoteVolume = update.quoteVolume ?? market.quoteVolume;
+    if (price === market.price && quoteVolume === market.quoteVolume) return market;
     changed = true;
-    return { ...market, price };
+    return { ...market, price, quoteVolume };
   });
 
   if (changed) currentSnapshot = { ...currentSnapshot, updatedAt: new Date(), markets };
@@ -216,7 +234,7 @@ export function startMarketRefreshLoop() {
         onPrices: applyMarketPriceUpdates,
       });
       if (!snapshot.stale && getRateLimitCooldownRemainingMs() === 0) {
-        refreshHourlyIndicators(snapshot.markets);
+        refreshHourlyIndicators(getTopMarkets(snapshot.markets));
       }
     } catch (error) {
       if (!error.rateLimited) {
@@ -233,10 +251,12 @@ export function startMarketRefreshLoop() {
 marketRouter.get("/markets", async (_request, response) => {
   try {
     const snapshot = await getCurrentSnapshot();
-    if (!snapshot.stale) refreshHourlyIndicators(snapshot.markets);
+    const topMarkets = getTopMarkets(snapshot.markets);
+    if (!snapshot.stale) refreshHourlyIndicators(topMarkets);
     response.json({
       ...snapshot,
-      ...getHourlyIndicatorState(snapshot.markets),
+      markets: topMarkets,
+      ...getHourlyIndicatorState(topMarkets),
       refreshIntervalMs: REFRESH_INTERVAL_MS,
     });
   } catch (error) {

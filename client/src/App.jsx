@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const REFRESH_INTERVAL_MS = 30_000;
-const CACHE_KEY = "candle-mind-market-snapshot-v3";
+const CACHE_KEY = "candle-mind-market-snapshot-v4";
 
 function readCachedSnapshot() {
   try {
@@ -21,6 +21,16 @@ function formatPrice(value) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 10,
   }).format(price);
+}
+
+function formatVolume(value) {
+  const volume = Number(value);
+  if (!Number.isFinite(volume)) return "—";
+
+  return new Intl.NumberFormat(undefined, {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  }).format(volume);
 }
 
 function formatTime(value) {
@@ -91,7 +101,8 @@ function App() {
   const [status, setStatus] = useState(() => (readCachedSnapshot() ? "connecting" : "loading"));
   const [errorMessage, setErrorMessage] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState({ key: "symbol", direction: "asc" });
+  const [smaFilter, setSmaFilter] = useState("all");
+  const [sort, setSort] = useState({ key: "quoteVolume", direction: "desc" });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const inFlight = useRef(false);
   const snapshotRef = useRef(snapshot);
@@ -134,18 +145,44 @@ function App() {
 
   const markets = snapshot?.markets ?? [];
   const indicators = snapshot?.indicators ?? {};
+  const rankedMarkets = useMemo(() => [...markets]
+    .filter((market) => market.quoteAsset === "USDT")
+    .sort((left, right) => {
+      const leftVolume = Number(left.quoteVolume);
+      const rightVolume = Number(right.quoteVolume);
+      const volumeOrder = (Number.isFinite(rightVolume) ? rightVolume : 0) -
+        (Number.isFinite(leftVolume) ? leftVolume : 0);
+      return volumeOrder || left.symbol.localeCompare(right.symbol);
+    })
+    .slice(0, 20)
+    .map((market, index) => ({ ...market, rank: index + 1 })), [markets]);
+
   const visibleMarkets = useMemo(() => {
     const normalizedQuery = query.trim().toUpperCase();
-    const filtered = markets.filter((market) => {
+    const filtered = rankedMarkets.filter((market) => {
       const matchesSearch = !normalizedQuery ||
         market.symbol.includes(normalizedQuery) ||
         market.baseAsset?.includes(normalizedQuery);
-      return market.quoteAsset === "USDT" && matchesSearch;
+      const rawSma50 = indicators[market.symbol]?.sma50;
+      const rawSma200 = indicators[market.symbol]?.sma200;
+      const sma50 = Number(rawSma50);
+      const sma200 = Number(rawSma200);
+      const hasBothAverages = rawSma50 != null && rawSma50 !== "" &&
+        rawSma200 != null && rawSma200 !== "" &&
+        Number.isFinite(sma50) && Number.isFinite(sma200);
+      const matchesSma = smaFilter === "all" || (hasBothAverages && (
+        smaFilter === "above" ? sma50 > sma200 : sma50 < sma200
+      ));
+      return matchesSearch && matchesSma;
     });
 
     return filtered.sort((left, right) => {
-      const leftValue = sort.key === "symbol" ? left.symbol : sort.key === "price" ? left.price : indicators[left.symbol]?.[sort.key];
-      const rightValue = sort.key === "symbol" ? right.symbol : sort.key === "price" ? right.price : indicators[right.symbol]?.[sort.key];
+      const leftValue = sort.key === "symbol" ? left.symbol : sort.key === "price" || sort.key === "quoteVolume"
+        ? left[sort.key]
+        : indicators[left.symbol]?.[sort.key];
+      const rightValue = sort.key === "symbol" ? right.symbol : sort.key === "price" || sort.key === "quoteVolume"
+        ? right[sort.key]
+        : indicators[right.symbol]?.[sort.key];
       const a = sort.key === "symbol" ? leftValue : Number(leftValue);
       const b = sort.key === "symbol" ? rightValue : Number(rightValue);
       const aMissing = sort.key !== "symbol" && (leftValue == null || leftValue === "" || !Number.isFinite(a));
@@ -154,19 +191,19 @@ function App() {
       const comparison = sort.key === "symbol" ? a.localeCompare(b) : (a - b || left.symbol.localeCompare(right.symbol));
       return sort.direction === "asc" ? comparison : -comparison;
     });
-  }, [markets, indicators, query, sort]);
+  }, [rankedMarkets, indicators, query, smaFilter, sort]);
 
   const toggleSort = (key) => setSort((current) => ({
     key,
     direction: current.key === key && current.direction === "asc" ? "desc" : "asc",
   }));
 
-  const marketCount = markets.length;
-  const smaReadyCount = markets.reduce((count, market) => {
+  const marketCount = rankedMarkets.length;
+  const smaReadyCount = rankedMarkets.reduce((count, market) => {
     const sma = indicators[market.symbol];
     return sma?.sma50 != null && sma.sma200 != null ? count + 1 : count;
   }, 0);
-  const aboveSma200 = markets.reduce((count, market) => {
+  const aboveSma200 = rankedMarkets.reduce((count, market) => {
     const rawSma200 = indicators[market.symbol]?.sma200;
     if (rawSma200 == null || rawSma200 === "") return count;
     const sma200 = Number(rawSma200);
@@ -207,7 +244,7 @@ function App() {
           <div className="hero-copy">
             <div className="eyebrow"><span /> MARKET SCANNER <span className="eyebrow-tag">1H</span></div>
             <h1>Every market.<br /><span>One clear signal.</span></h1>
-            <p>Track every active Binance Spot pair quoted in USDT, with hourly SMA(50) and SMA(200) in one live view.</p>
+            <p>Track the 20 highest-volume active Binance Spot pairs quoted in USDT, with hourly SMA(50) and SMA(200).</p>
           </div>
           <div className="hero-side">
             <div className="feed-card">
@@ -226,9 +263,9 @@ function App() {
         </section>
 
         <section className="metrics-grid" aria-label="Market overview">
-          <MetricCard label="SPOT PAIRS" value={marketCount ? marketCount.toLocaleString() : "—"} detail="All active trading pairs" tone="accent" />
+          <MetricCard label="TOP USDT PAIRS" value={marketCount ? marketCount.toLocaleString() : "—"} detail="Ranked by 24h quote volume" tone="accent" />
           <MetricCard label="ABOVE SMA(200)" value={marketCount ? aboveSma200.toLocaleString() : "—"} detail="Price above long-term average" tone="up" />
-          <MetricCard label="HOURLY SMAS READY" value={marketCount ? `${smaReadyCount.toLocaleString()} / ${marketCount.toLocaleString()}` : "—"} detail={snapshot?.indicatorLoading ? "Building averages in the background" : "Based on completed 1h candles"} tone="neutral" />
+          <MetricCard label="HOURLY SMAS READY" value={marketCount ? `${smaReadyCount.toLocaleString()} / ${marketCount.toLocaleString()}` : "—"} detail={snapshot?.indicatorLoading ? "Building top-pair averages" : "Based on completed 1h candles"} tone="neutral" />
           <MetricCard label="QUOTE ASSET" value="USDT" detail="All prices shown in Tether" tone="neutral" />
         </section>
 
@@ -236,9 +273,27 @@ function App() {
           <div className="panel-header">
             <div className="panel-heading">
               <div className="panel-title-row"><span className="panel-title-mark" aria-hidden="true"><span /><span /><span /></span><h2 id="market-title">Spot pairs</h2></div>
-              <p>USDT-quoted pairs · SMAs use completed 1-hour candle closes.</p>
+              <p>Top 20 by 24h USDT volume · SMAs use completed 1-hour candle closes.</p>
             </div>
             <div className="market-controls">
+              <div className="sma-filters" role="group" aria-label="Filter by SMA comparison">
+                <button
+                  className={`sma-filter-button${smaFilter === "above" ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={smaFilter === "above"}
+                  onClick={() => setSmaFilter((current) => current === "above" ? "all" : "above")}
+                >
+                  SMA(50) &gt; SMA(200)
+                </button>
+                <button
+                  className={`sma-filter-button${smaFilter === "below" ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={smaFilter === "below"}
+                  onClick={() => setSmaFilter((current) => current === "below" ? "all" : "below")}
+                >
+                  SMA(50) &lt; SMA(200)
+                </button>
+              </div>
               <label className="search-box">
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.8" /><path d="m13.2 13.2 4 4" /></svg>
                 <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search markets" aria-label="Search trading pairs" />
@@ -256,7 +311,7 @@ function App() {
           )}
 
           <div className="table-toolbar">
-            <span className="result-count"><strong>{visibleMarkets.length.toLocaleString()}</strong> of {marketCount.toLocaleString()} markets</span>
+            <span className="result-count"><strong>{visibleMarkets.length.toLocaleString()}</strong> of {marketCount.toLocaleString()} ranked pairs</span>
             {snapshot?.indicatorLoading && <span className="scan-progress"><span />Calculating SMAs for {snapshot.indicatorPendingCount.toLocaleString()} pairs</span>}
           </div>
 
@@ -264,8 +319,10 @@ function App() {
             <table>
               <thead>
                 <tr>
+                  <th scope="col" className="rank-column">RANK</th>
                   <th scope="col" className="market-column"><SortButton label="MARKET" name="symbol" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="LAST PRICE" name="price" sort={sort} onSort={toggleSort} /></th>
+                  <th scope="col" className="volume-column"><SortButton label="24H VOLUME" name="quoteVolume" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="SMA (50) · 1H" name="sma50" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="SMA (200) · 1H" name="sma200" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="trend-column">PRICE VS SMA (200)</th>
@@ -273,7 +330,7 @@ function App() {
               </thead>
               <tbody>
                 {status === "loading" && !snapshot ? (
-                  <tr><td className="table-message" colSpan="5"><span className="loading-spinner" /> Loading live Spot markets…</td></tr>
+                  <tr><td className="table-message" colSpan="7"><span className="loading-spinner" /> Loading live Spot markets…</td></tr>
                 ) : visibleMarkets.length ? visibleMarkets.map((market) => {
                   const sma = indicators[market.symbol];
                   const sma200 = sma?.sma200 == null ? NaN : Number(sma.sma200);
@@ -281,11 +338,13 @@ function App() {
                   const trend = Number.isFinite(sma200) ? (price >= sma200 ? "above" : "below") : "pending";
                   return (
                     <tr key={market.symbol}>
+                      <td className="rank-cell">#{String(market.rank).padStart(2, "0")}</td>
                       <td className="market-cell">
                         <span className="coin-avatar">{market.baseAsset?.slice(0, 1) || "•"}</span>
                         <span className="market-name"><strong>{market.baseAsset}<span>/</span>{market.quoteAsset}</strong><small>{market.symbol}</small></span>
                       </td>
                       <td className="numeric-cell price-cell">{formatPrice(market.price)} <span>{market.quoteAsset}</span></td>
+                      <td className="numeric-cell volume-cell" title={`${formatPrice(market.quoteVolume)} USDT`}>{formatVolume(market.quoteVolume)} <span>USDT</span></td>
                       <td className="numeric-cell sma-cell">{formatPrice(sma?.sma50)}</td>
                       <td className="numeric-cell sma-cell">{formatPrice(sma?.sma200)}</td>
                       <td className="trend-cell">
@@ -296,14 +355,20 @@ function App() {
                     </tr>
                   );
                 }) : (
-                  <tr><td className="table-message" colSpan="5">{snapshot ? "No USDT pairs match your search." : "Market data is not available yet."}</td></tr>
+                  <tr><td className="table-message" colSpan="7">{!snapshot
+                    ? "Market data is not available yet."
+                    : query
+                      ? "No top-20 pairs match your search."
+                      : smaFilter !== "all"
+                        ? "No top-20 pairs match this SMA filter."
+                        : "No ranked USDT pairs are available."}</td></tr>
                 )}
               </tbody>
             </table>
           </div>
 
           <div className="panel-footer">
-            <span>Showing {visibleMarkets.length.toLocaleString()} pairs</span>
+            <span>Showing {visibleMarkets.length.toLocaleString()} of top 20 pairs</span>
             <span className="source-note"><span /> Source: Binance public Spot market data</span>
           </div>
         </section>
