@@ -171,6 +171,11 @@ td { height: 55px; padding: 7px 17px; color: #dfe4e9; font-size: 11px; white-spa
 .table-message { height: 150px; color: #85919e; text-align: center; }
 .loading-spinner { display: inline-block; width: 14px; height: 14px; margin: 0 9px -3px 0; border: 2px solid #3b4653; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 .panel-footer { display: flex; min-height: 42px; align-items: center; justify-content: space-between; gap: 15px; padding: 0 22px; border-top: 1px solid #222b36; color: #788492; font-size: 9px; }
+.pagination-bar { display: flex; min-height: 50px; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #1e2732; }
+.pagination-bar button { min-width: 31px; height: 30px; padding: 0 9px; border: 1px solid #2a3541; border-radius: 6px; color: #aeb8c3; background: #111821; font-size: 10px; cursor: pointer; }
+.pagination-bar button:hover:not(:disabled), .pagination-bar button.is-current { border-color: #53693e; color: var(--accent); background: #171f14; }
+.pagination-bar button:disabled { opacity: .4; cursor: default; }
+.pagination-pages { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
 .source-note { display: inline-flex; align-items: center; gap: 7px; }
 .source-note > span { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .page-footer { display: flex; justify-content: space-between; gap: 14px; padding: 19px 2px 4px; color: #687482; font-size: 10px; }
@@ -224,6 +229,9 @@ td { height: 55px; padding: 7px 17px; color: #dfe4e9; font-size: 11px; white-spa
   th:last-child, td:last-child { padding-right: 13px; }
   td { height: 53px; padding-right: 12px; padding-left: 12px; }
   .panel-footer { min-height: 39px; padding: 0 13px; font-size: 8px; }
+  .pagination-bar { gap: 5px; }
+  .pagination-bar button { min-width: 27px; height: 28px; padding: 0 6px; font-size: 9px; }
+  .pagination-pages { gap: 3px; }
   .page-footer { flex-direction: column; gap: 7px; padding: 15px 1px 2px; font-size: 9px; }
 }
 

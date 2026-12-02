@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 const REFRESH_INTERVAL_MS = 30_000;
 const CACHE_KEY = "candle-mind-market-snapshot-v4";
 const APPROACHING_CROSS_GAP_PERCENT = 1;
+const TOP_MARKET_LIMIT = 100;
+const PAGE_SIZE = 10;
 
 function readCachedSnapshot() {
   try {
@@ -103,6 +105,7 @@ function App() {
   const [errorMessage, setErrorMessage] = useState("");
   const [query, setQuery] = useState("");
   const [smaFilter, setSmaFilter] = useState("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [sort, setSort] = useState({ key: "quoteVolume", direction: "desc" });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const inFlight = useRef(false);
@@ -155,7 +158,7 @@ function App() {
         (Number.isFinite(leftVolume) ? leftVolume : 0);
       return volumeOrder || left.symbol.localeCompare(right.symbol);
     })
-    .slice(0, 20)
+    .slice(0, TOP_MARKET_LIMIT)
     .map((market, index) => ({ ...market, rank: index + 1 })), [markets]);
 
   const visibleMarkets = useMemo(() => {
@@ -199,6 +202,19 @@ function App() {
       return sort.direction === "asc" ? comparison : -comparison;
     });
   }, [rankedMarkets, indicators, query, smaFilter, sort]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [query, smaFilter, sort]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleMarkets.length / PAGE_SIZE));
+  const safeCurrentPage = Math.min(currentPage, pageCount);
+  const pageMarkets = visibleMarkets.slice(
+    (safeCurrentPage - 1) * PAGE_SIZE,
+    safeCurrentPage * PAGE_SIZE,
+  );
+  const firstVisibleRank = visibleMarkets.length ? (safeCurrentPage - 1) * PAGE_SIZE + 1 : 0;
+  const lastVisibleRank = Math.min(safeCurrentPage * PAGE_SIZE, visibleMarkets.length);
 
   const toggleSort = (key) => setSort((current) => ({
     key,
@@ -354,7 +370,7 @@ function App() {
               <tbody>
                 {status === "loading" && !snapshot ? (
                   <tr><td className="table-message" colSpan="7"><span className="loading-spinner" /> Loading live Spot markets…</td></tr>
-                ) : visibleMarkets.length ? visibleMarkets.map((market) => {
+                ) : pageMarkets.length ? pageMarkets.map((market) => {
                   const sma = indicators[market.symbol];
                   const sma200 = sma?.sma200 == null ? NaN : Number(sma.sma200);
                   const price = Number(market.price);
@@ -390,8 +406,33 @@ function App() {
             </table>
           </div>
 
+          {pageCount > 1 && (
+            <nav className="pagination-bar" aria-label="Market table pages">
+              <button type="button" onClick={() => setCurrentPage(safeCurrentPage - 1)} disabled={safeCurrentPage === 1}>
+                Previous
+              </button>
+              <div className="pagination-pages">
+                {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
+                  <button
+                    key={page}
+                    type="button"
+                    className={page === safeCurrentPage ? "is-current" : ""}
+                    aria-current={page === safeCurrentPage ? "page" : undefined}
+                    aria-label={`Page ${page}`}
+                    onClick={() => setCurrentPage(page)}
+                  >
+                    {page}
+                  </button>
+                ))}
+              </div>
+              <button type="button" onClick={() => setCurrentPage(safeCurrentPage + 1)} disabled={safeCurrentPage === pageCount}>
+                Next
+              </button>
+            </nav>
+          )}
+
           <div className="panel-footer">
-            <span>Showing {visibleMarkets.length.toLocaleString()} of top 100 pairs</span>
+            <span>Showing {firstVisibleRank}–{lastVisibleRank} of {visibleMarkets.length} matching pairs · Top 100</span>
             <span className="source-note"><span /> Source: Binance public Spot market data</span>
           </div>
         </section>
