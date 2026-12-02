@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const REFRESH_INTERVAL_MS = 30_000;
 const CACHE_KEY = "candle-mind-market-snapshot-v4";
+const APPROACHING_CROSS_GAP_PERCENT = 1;
 
 function readCachedSnapshot() {
   try {
@@ -170,8 +171,14 @@ function App() {
       const hasBothAverages = rawSma50 != null && rawSma50 !== "" &&
         rawSma200 != null && rawSma200 !== "" &&
         Number.isFinite(sma50) && Number.isFinite(sma200);
+      const gapPercent = hasBothAverages && sma200 !== 0
+        ? Math.abs((sma50 - sma200) / sma200) * 100
+        : Infinity;
       const matchesSma = smaFilter === "all" || (hasBothAverages && (
-        smaFilter === "above" ? sma50 > sma200 : sma50 < sma200
+        smaFilter === "above" ? sma50 > sma200
+          : smaFilter === "below" ? sma50 < sma200
+            : smaFilter === "approachingGolden" ? sma50 < sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
+              : sma50 > sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
       ));
       return matchesSearch && matchesSma;
     });
@@ -244,7 +251,7 @@ function App() {
           <div className="hero-copy">
             <div className="eyebrow"><span /> MARKET SCANNER <span className="eyebrow-tag">1H</span></div>
             <h1>Every market.<br /><span>One clear signal.</span></h1>
-            <p>Track the 20 highest-volume active Binance Spot pairs quoted in USDT, with hourly SMA(50) and SMA(200).</p>
+            <p>Track the 100 highest-volume active Binance Spot pairs quoted in USDT, with hourly SMA(50) and SMA(200).</p>
           </div>
           <div className="hero-side">
             <div className="feed-card">
@@ -273,7 +280,7 @@ function App() {
           <div className="panel-header">
             <div className="panel-heading">
               <div className="panel-title-row"><span className="panel-title-mark" aria-hidden="true"><span /><span /><span /></span><h2 id="market-title">Spot pairs</h2></div>
-              <p>Top 20 by 24h USDT volume · SMAs use completed 1-hour candle closes.</p>
+              <p>Top 100 by 24h USDT volume · SMAs use completed 1-hour candle closes.</p>
             </div>
             <div className="market-controls">
               <div className="sma-filters" role="group" aria-label="Filter by SMA comparison">
@@ -292,6 +299,22 @@ function App() {
                   onClick={() => setSmaFilter((current) => current === "below" ? "all" : "below")}
                 >
                   SMA(50) &lt; SMA(200)
+                </button>
+                <button
+                  className={`sma-filter-button${smaFilter === "approachingGolden" ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={smaFilter === "approachingGolden"}
+                  onClick={() => setSmaFilter((current) => current === "approachingGolden" ? "all" : "approachingGolden")}
+                >
+                  Near Golden Cross
+                </button>
+                <button
+                  className={`sma-filter-button${smaFilter === "approachingDeath" ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={smaFilter === "approachingDeath"}
+                  onClick={() => setSmaFilter((current) => current === "approachingDeath" ? "all" : "approachingDeath")}
+                >
+                  Near Death Cross
                 </button>
               </div>
               <label className="search-box">
@@ -358,9 +381,9 @@ function App() {
                   <tr><td className="table-message" colSpan="7">{!snapshot
                     ? "Market data is not available yet."
                     : query
-                      ? "No top-20 pairs match your search."
+                      ? "No top-100 pairs match your search."
                       : smaFilter !== "all"
-                        ? "No top-20 pairs match this SMA filter."
+                        ? "No top-100 pairs match this SMA filter."
                         : "No ranked USDT pairs are available."}</td></tr>
                 )}
               </tbody>
@@ -368,7 +391,7 @@ function App() {
           </div>
 
           <div className="panel-footer">
-            <span>Showing {visibleMarkets.length.toLocaleString()} of top 20 pairs</span>
+            <span>Showing {visibleMarkets.length.toLocaleString()} of top 100 pairs</span>
             <span className="source-note"><span /> Source: Binance public Spot market data</span>
           </div>
         </section>
