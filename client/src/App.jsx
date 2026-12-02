@@ -178,10 +178,9 @@ function App() {
         ? Math.abs((sma50 - sma200) / sma200) * 100
         : Infinity;
       const matchesSma = smaFilter === "all" || (hasBothAverages && (
-        smaFilter === "above" ? sma50 > sma200
-          : smaFilter === "below" ? sma50 < sma200
-            : smaFilter === "approachingGolden" ? sma50 < sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
-              : sma50 > sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
+        smaFilter === "approachingGolden"
+          ? sma50 < sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
+          : sma50 > sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
       ));
       return matchesSearch && matchesSma;
     });
@@ -226,11 +225,13 @@ function App() {
     const sma = indicators[market.symbol];
     return sma?.sma50 != null && sma.sma200 != null ? count + 1 : count;
   }, 0);
-  const aboveSma200 = rankedMarkets.reduce((count, market) => {
+  const sma50Above200 = rankedMarkets.reduce((count, market) => {
+    const rawSma50 = indicators[market.symbol]?.sma50;
     const rawSma200 = indicators[market.symbol]?.sma200;
-    if (rawSma200 == null || rawSma200 === "") return count;
+    if (rawSma50 == null || rawSma50 === "" || rawSma200 == null || rawSma200 === "") return count;
+    const sma50 = Number(rawSma50);
     const sma200 = Number(rawSma200);
-    return Number.isFinite(sma200) && Number(market.price) > sma200 ? count + 1 : count;
+    return Number.isFinite(sma50) && Number.isFinite(sma200) && sma50 > sma200 ? count + 1 : count;
   }, 0);
 
   const connectionCopy = status === "live"
@@ -287,7 +288,7 @@ function App() {
 
         <section className="metrics-grid" aria-label="Market overview">
           <MetricCard label="TOP USDT PAIRS" value={marketCount ? marketCount.toLocaleString() : "—"} detail="Ranked by 24h quote volume" tone="accent" />
-          <MetricCard label="ABOVE SMA(200)" value={marketCount ? aboveSma200.toLocaleString() : "—"} detail="Price above long-term average" tone="up" />
+          <MetricCard label="SMA(50) ABOVE SMA(200)" value={marketCount ? sma50Above200.toLocaleString() : "—"} detail="Bullish moving-average alignment" tone="up" />
           <MetricCard label="HOURLY SMAS READY" value={marketCount ? `${smaReadyCount.toLocaleString()} / ${marketCount.toLocaleString()}` : "—"} detail={snapshot?.indicatorLoading ? "Building top-pair averages" : "Based on completed 1h candles"} tone="neutral" />
           <MetricCard label="QUOTE ASSET" value="USDT" detail="All prices shown in Tether" tone="neutral" />
         </section>
@@ -299,27 +300,12 @@ function App() {
               <p>Top 100 by 24h USDT volume · SMAs use completed 1-hour candle closes.</p>
             </div>
             <div className="market-controls">
-              <div className="sma-filters" role="group" aria-label="Filter by SMA comparison">
-                <button
-                  className={`sma-filter-button${smaFilter === "above" ? " is-active" : ""}`}
-                  type="button"
-                  aria-pressed={smaFilter === "above"}
-                  onClick={() => setSmaFilter((current) => current === "above" ? "all" : "above")}
-                >
-                  SMA(50) &gt; SMA(200)
-                </button>
-                <button
-                  className={`sma-filter-button${smaFilter === "below" ? " is-active" : ""}`}
-                  type="button"
-                  aria-pressed={smaFilter === "below"}
-                  onClick={() => setSmaFilter((current) => current === "below" ? "all" : "below")}
-                >
-                  SMA(50) &lt; SMA(200)
-                </button>
+              <div className="sma-filters" role="group" aria-label="Filter by approaching cross">
                 <button
                   className={`sma-filter-button${smaFilter === "approachingGolden" ? " is-active" : ""}`}
                   type="button"
                   aria-pressed={smaFilter === "approachingGolden"}
+                  aria-label="Show pairs within one percent below a golden cross"
                   onClick={() => setSmaFilter((current) => current === "approachingGolden" ? "all" : "approachingGolden")}
                 >
                   Near Golden Cross
@@ -328,6 +314,7 @@ function App() {
                   className={`sma-filter-button${smaFilter === "approachingDeath" ? " is-active" : ""}`}
                   type="button"
                   aria-pressed={smaFilter === "approachingDeath"}
+                  aria-label="Show pairs within one percent above a death cross"
                   onClick={() => setSmaFilter((current) => current === "approachingDeath" ? "all" : "approachingDeath")}
                 >
                   Near Death Cross
@@ -364,7 +351,7 @@ function App() {
                   <th scope="col" className="volume-column"><SortButton label="24H VOLUME" name="quoteVolume" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="SMA (50) · 1H" name="sma50" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="SMA (200) · 1H" name="sma200" sort={sort} onSort={toggleSort} /></th>
-                  <th scope="col" className="trend-column">PRICE VS SMA (200)</th>
+                  <th scope="col" className="trend-column">SMA(50) VS SMA(200)</th>
                 </tr>
               </thead>
               <tbody>
@@ -372,9 +359,11 @@ function App() {
                   <tr><td className="table-message" colSpan="7"><span className="loading-spinner" /> Loading live Spot markets…</td></tr>
                 ) : pageMarkets.length ? pageMarkets.map((market) => {
                   const sma = indicators[market.symbol];
+                  const sma50 = sma?.sma50 == null ? NaN : Number(sma.sma50);
                   const sma200 = sma?.sma200 == null ? NaN : Number(sma.sma200);
-                  const price = Number(market.price);
-                  const trend = Number.isFinite(sma200) ? (price >= sma200 ? "above" : "below") : "pending";
+                  const trend = Number.isFinite(sma50) && Number.isFinite(sma200)
+                    ? (sma50 > sma200 ? "above" : sma50 < sma200 ? "below" : "equal")
+                    : "pending";
                   return (
                     <tr key={market.symbol}>
                       <td className="rank-cell">#{String(market.rank).padStart(2, "0")}</td>
@@ -388,7 +377,9 @@ function App() {
                       <td className="numeric-cell sma-cell">{formatPrice(sma?.sma200)}</td>
                       <td className="trend-cell">
                         {trend === "pending" ? <span className="trend-badge trend-pending"><span />Calculating</span> : (
-                          <span className={`trend-badge trend-${trend}`}><ArrowIcon direction={trend === "above" ? "up" : "down"} />{trend === "above" ? "Above" : "Below"}</span>
+                          <span className={`trend-badge trend-${trend}`}>
+                            {trend === "equal" ? "50 = 200" : <><ArrowIcon direction={trend === "above" ? "up" : "down"} />{trend === "above" ? "50 > 200" : "50 < 200"}</>}
+                          </span>
                         )}
                       </td>
                     </tr>
