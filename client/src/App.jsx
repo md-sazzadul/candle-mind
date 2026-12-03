@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const REFRESH_INTERVAL_MS = 30_000;
-const CACHE_KEY = "candle-mind-market-snapshot-v4";
+const CACHE_KEY = "candle-mind-market-snapshot-v5";
 const APPROACHING_CROSS_GAP_PERCENT = 1;
 const TOP_MARKET_LIMIT = 100;
 const PAGE_SIZE = 10;
@@ -167,20 +167,20 @@ function App() {
       const matchesSearch = !normalizedQuery ||
         market.symbol.includes(normalizedQuery) ||
         market.baseAsset?.includes(normalizedQuery);
+      const rawSma20 = indicators[market.symbol]?.sma20;
       const rawSma50 = indicators[market.symbol]?.sma50;
-      const rawSma200 = indicators[market.symbol]?.sma200;
+      const sma20 = Number(rawSma20);
       const sma50 = Number(rawSma50);
-      const sma200 = Number(rawSma200);
-      const hasBothAverages = rawSma50 != null && rawSma50 !== "" &&
-        rawSma200 != null && rawSma200 !== "" &&
-        Number.isFinite(sma50) && Number.isFinite(sma200);
-      const gapPercent = hasBothAverages && sma200 !== 0
-        ? Math.abs((sma50 - sma200) / sma200) * 100
+      const hasBothAverages = rawSma20 != null && rawSma20 !== "" &&
+        rawSma50 != null && rawSma50 !== "" &&
+        Number.isFinite(sma20) && Number.isFinite(sma50);
+      const gapPercent = hasBothAverages && sma50 !== 0
+        ? Math.abs((sma20 - sma50) / sma50) * 100
         : Infinity;
       const matchesSma = smaFilter === "all" || (hasBothAverages && (
         smaFilter === "approachingGolden"
-          ? sma50 < sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
-          : sma50 > sma200 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
+          ? sma20 < sma50 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
+          : sma20 > sma50 && gapPercent <= APPROACHING_CROSS_GAP_PERCENT
       ));
       return matchesSearch && matchesSma;
     });
@@ -223,15 +223,15 @@ function App() {
   const marketCount = rankedMarkets.length;
   const smaReadyCount = rankedMarkets.reduce((count, market) => {
     const sma = indicators[market.symbol];
-    return sma?.sma50 != null && sma.sma200 != null ? count + 1 : count;
+    return sma?.sma20 != null && sma.sma50 != null ? count + 1 : count;
   }, 0);
-  const sma50Above200 = rankedMarkets.reduce((count, market) => {
+  const sma20Above50 = rankedMarkets.reduce((count, market) => {
+    const rawSma20 = indicators[market.symbol]?.sma20;
     const rawSma50 = indicators[market.symbol]?.sma50;
-    const rawSma200 = indicators[market.symbol]?.sma200;
-    if (rawSma50 == null || rawSma50 === "" || rawSma200 == null || rawSma200 === "") return count;
+    if (rawSma20 == null || rawSma20 === "" || rawSma50 == null || rawSma50 === "") return count;
+    const sma20 = Number(rawSma20);
     const sma50 = Number(rawSma50);
-    const sma200 = Number(rawSma200);
-    return Number.isFinite(sma50) && Number.isFinite(sma200) && sma50 > sma200 ? count + 1 : count;
+    return Number.isFinite(sma20) && Number.isFinite(sma50) && sma20 > sma50 ? count + 1 : count;
   }, 0);
 
   const connectionCopy = status === "live"
@@ -268,7 +268,7 @@ function App() {
           <div className="hero-copy">
             <div className="eyebrow"><span /> MARKET SCANNER <span className="eyebrow-tag">1H</span></div>
             <h1>Every market.<br /><span>One clear signal.</span></h1>
-            <p>Track the 100 highest-volume active Binance Spot pairs quoted in USDT, with hourly SMA(50) and SMA(200).</p>
+            <p>Track the 100 highest-volume active Binance Spot pairs quoted in USDT, with hourly SMA(20) and SMA(50).</p>
           </div>
           <div className="hero-side">
             <div className="feed-card">
@@ -288,7 +288,7 @@ function App() {
 
         <section className="metrics-grid" aria-label="Market overview">
           <MetricCard label="TOP USDT PAIRS" value={marketCount ? marketCount.toLocaleString() : "—"} detail="Ranked by 24h quote volume" tone="accent" />
-          <MetricCard label="SMA(50) ABOVE SMA(200)" value={marketCount ? sma50Above200.toLocaleString() : "—"} detail="Bullish moving-average alignment" tone="up" />
+          <MetricCard label="SMA(20) ABOVE SMA(50)" value={marketCount ? sma20Above50.toLocaleString() : "—"} detail="Bullish moving-average alignment" tone="up" />
           <MetricCard label="HOURLY SMAS READY" value={marketCount ? `${smaReadyCount.toLocaleString()} / ${marketCount.toLocaleString()}` : "—"} detail={snapshot?.indicatorLoading ? "Building top-pair averages" : "Based on completed 1h candles"} tone="neutral" />
           <MetricCard label="QUOTE ASSET" value="USDT" detail="All prices shown in Tether" tone="neutral" />
         </section>
@@ -349,9 +349,9 @@ function App() {
                   <th scope="col" className="market-column"><SortButton label="MARKET" name="symbol" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="LAST PRICE" name="price" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="volume-column"><SortButton label="24H VOLUME" name="quoteVolume" sort={sort} onSort={toggleSort} /></th>
+                  <th scope="col" className="numeric-column"><SortButton label="SMA (20) · 1H" name="sma20" sort={sort} onSort={toggleSort} /></th>
                   <th scope="col" className="numeric-column"><SortButton label="SMA (50) · 1H" name="sma50" sort={sort} onSort={toggleSort} /></th>
-                  <th scope="col" className="numeric-column"><SortButton label="SMA (200) · 1H" name="sma200" sort={sort} onSort={toggleSort} /></th>
-                  <th scope="col" className="trend-column">SMA(50) VS SMA(200)</th>
+                  <th scope="col" className="trend-column">SMA(20) VS SMA(50)</th>
                 </tr>
               </thead>
               <tbody>
@@ -359,10 +359,10 @@ function App() {
                   <tr><td className="table-message" colSpan="7"><span className="loading-spinner" /> Loading live Spot markets…</td></tr>
                 ) : pageMarkets.length ? pageMarkets.map((market) => {
                   const sma = indicators[market.symbol];
+                  const sma20 = sma?.sma20 == null ? NaN : Number(sma.sma20);
                   const sma50 = sma?.sma50 == null ? NaN : Number(sma.sma50);
-                  const sma200 = sma?.sma200 == null ? NaN : Number(sma.sma200);
-                  const trend = Number.isFinite(sma50) && Number.isFinite(sma200)
-                    ? (sma50 > sma200 ? "above" : sma50 < sma200 ? "below" : "equal")
+                  const trend = Number.isFinite(sma20) && Number.isFinite(sma50)
+                    ? (sma20 > sma50 ? "above" : sma20 < sma50 ? "below" : "equal")
                     : "pending";
                   return (
                     <tr key={market.symbol}>
@@ -373,12 +373,12 @@ function App() {
                       </td>
                       <td className="numeric-cell price-cell">{formatPrice(market.price)} <span>{market.quoteAsset}</span></td>
                       <td className="numeric-cell volume-cell" title={`${formatPrice(market.quoteVolume)} USDT`}>{formatVolume(market.quoteVolume)} <span>USDT</span></td>
+                      <td className="numeric-cell sma-cell">{formatPrice(sma?.sma20)}</td>
                       <td className="numeric-cell sma-cell">{formatPrice(sma?.sma50)}</td>
-                      <td className="numeric-cell sma-cell">{formatPrice(sma?.sma200)}</td>
                       <td className="trend-cell">
                         {trend === "pending" ? <span className="trend-badge trend-pending"><span />Calculating</span> : (
                           <span className={`trend-badge trend-${trend}`}>
-                            {trend === "equal" ? "50 = 200" : <><ArrowIcon direction={trend === "above" ? "up" : "down"} />{trend === "above" ? "50 > 200" : "50 < 200"}</>}
+                            {trend === "equal" ? "20 = 50" : <><ArrowIcon direction={trend === "above" ? "up" : "down"} />{trend === "above" ? "20 > 50" : "20 < 50"}</>}
                           </span>
                         )}
                       </td>

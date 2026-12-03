@@ -259,18 +259,18 @@ export async function fetchHourlySma(symbol) {
   );
   const now = Date.now();
   const closedCandles = candles.filter((candle) => Number(candle[6]) < now);
-  const latest200 = closedCandles.slice(-200);
+  const latest50 = closedCandles.slice(-50);
 
   function averageClose(period) {
-    if (latest200.length < period) return null;
-    const closes = latest200.slice(-period).map((candle) => Number(candle[4]));
+    if (latest50.length < period) return null;
+    const closes = latest50.slice(-period).map((candle) => Number(candle[4]));
     if (closes.some((close) => !Number.isFinite(close))) return null;
     return closes.reduce((sum, close) => sum + close, 0) / period;
   }
 
   return {
-    candleOpenTime: latest200.length ? Number(latest200.at(-1)[0]) : null,
+    candleOpenTime: latest50.length ? Number(latest50.at(-1)[0]) : null,
+    sma20: averageClose(20),
     sma50: averageClose(50),
-    sma200: averageClose(200),
   };
 }

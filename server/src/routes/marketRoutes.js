@@ -210,8 +210,8 @@ function getHourlyIndicatorState(markets) {
     if (cached) {
       indicators[symbol] = {
         candleOpenTime: cached.candleOpenTime,
+        sma20: cached.sma20,
         sma50: cached.sma50,
-        sma200: cached.sma200,
       };
     }
   }
